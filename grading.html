@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>MUN Delegates Grading — Single File</title>
+
+    <!-- Bootstrap for quick layout -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <!-- jsPDF + html2canvas for PDF generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <style>
+        .pdf-card {
+            font-size: 13px;
+            max-width: 550px;
+        }
+
+        :root {
+            --muted: #6c757d;
+        }
+
+        body {
+            background: #f7f9fc;
+            font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+        }
+
+        .card {
+            box-shadow: 0 6px 18px rgba(37, 53, 80, 0.08);
+        }
+
+        header .brand {
+            font-weight: 700;
+            letter-spacing: 0.2px;
+        }
+
+        table th,
+        table td {
+            vertical-align: middle;
+        }
+
+        .small-note {
+            font-size: .85rem;
+            color: var(--muted);
+        }
+
+        /* Styling for the printable PDF block (kept neat and simple) */
+        .pdf-card {
+            background: #fff;
+            padding: 18px;
+            border-radius: 6px;
+            border: 1px solid #e6e9ef;
+        }
+
+        .pdf-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+
+        .pdf-logo {
+            width: 72px;
+            height: 72px;
+            object-fit: contain;
+            border-radius: 6px;
+            border: 1px solid #eee;
+            padding: 6px;
+            background: #fff;
+        }
+
+        .pdf-title {
+            font-size: 18px;
+            font-weight: 700;
+        }
+
+        .pdf-sub {
+            font-size: 12px;
+            color: var(--muted);
+        }
+
+        .pdf-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 8px;
+        }
+
+        .pdf-table th,
+        .pdf-table td {
+            border: 1px solid #dfe6ef;
+            padding: 8px;
+            text-align: left;
+            font-size: 12px;
+        }
+
+        .pdf-remarks {
+            margin-top: 12px;
+            font-size: 13px;
+            line-height: 1.3;
+            border: 1px dashed #e0e6ef;
+            padding: 10px;
+            border-radius: 6px;
+            min-height: 48px;
+        }
+
+        .btn-small {
+            padding: 4px 8px;
+            font-size: .85rem;
+        }
+
+        /* Hide the print template area from normal view (it's used only for PDF rendering) */
+        #pdfTemplate {
+            position: fixed;
+            left: -9999px;
+            top: -9999px;
+            width: 800px;
+            background: white;
+            padding: 18px;
+        }
+
+        @media (max-width:767px) {
+            .pdf-logo {
+                width: 56px;
+                height: 56px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container py-4">
+
+        <div class="d-flex align-items-center justify-content-between mb-3">
+            <div>
+                <div class="brand h5 mb-0">MUN Delegates Grading</div>
+                <div class="small-note">
+                </div>
+            </div>
+            <div>
+                <button id="resetAll" class="btn btn-outline-danger btn-sm">Reset All</button>
+            </div>
+        </div>
+
+        <!-- Conference setup -->
+        <div class="card mb-3 p-3">
+            <form id="setupForm" class="row g-3 align-items-center">
+                <div class="col-sm-6">
+                    <label class="form-label">Conference Name</label>
+                    <input id="conferenceName" class="form-control" placeholder="e.g., SEMARANG REGIONAL MUN 2025"
+                        required>
+                </div>
+                <div class="col-sm-4">
+                    <label class="form-label">Conference Logo (optional)</label>
+                    <input id="conferenceLogo" type="file" accept="image/*" class="form-control">
+                </div>
+                <div class="col-sm-2 d-flex align-items-end">
+                    <button id="applySetup" class="btn btn-primary w-100" type="button">Apply</button>
+                </div>
+            </form>
+            <div id="currentSetup" class="mt-3 d-flex gap-3 align-items-center" style="display:none;">
+                <img id="currentLogoPreview" src="" alt="logo"
+                    style="width:56px;height:56px;object-fit:contain;border-radius:6px;border:1px solid #eee;background:#fff;display:none;">
+                <div>
+                    <div id="currentConferenceName" class="fw-bold"></div>
+                    <div class="small-note">Conference info applied. You can still modify it anytime.</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Controls -->
+        <div class="d-flex gap-2 mb-2">
+            <button id="addDelegateBtn" class="btn btn-success">+ Add Delegate</button>
+            <button id="downloadAllBtn" class="btn btn-secondary" disabled>Download All PDFs (zip)</button>
+            <div class="ms-auto small-note align-self-center">Portrait PDF — A4</div>
+        </div>
+
+        <!-- Grading table -->
+        <div class="card p-0 overflow-auto">
+            <table class="table table-sm table-hover mb-0" id="gradingTable">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width:34px">#</th>
+                        <th>Country</th>
+                        <th style="width:90px">GSL (0-20)</th>
+                        <th style="width:95px">Mod Caucus (0-10)</th>
+                        <th style="width:75px">POI (0-5)</th>
+                        <th style="width:95px">POI Reply (0-5)</th>
+                        <th style="width:95px">Documentation (0-10)</th>
+                        <th style="width:75px">Lobbying (0-5)</th>
+                        <th style="width:75px">Decorum (0-5)</th>
+                        <th style="width:90px">Total</th>
+                        <th style="width:190px">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="delegateRows"></tbody>
+            </table>
+        </div>
+
+        <div class="small-note mt-2">Tip: Click "PDF" for a single delegate PDF. Use "Reset All" to clear everything.
+        </div>
+
+        <!-- Hidden PDF template area (populated and rendered into PDF) -->
+        <div id="pdfTemplate" aria-hidden="true"></div>
+
+    </div>
+
+    <script>
+        (function () {
+            // Keep conference info and logo as dataURL
+            let conference = { name: '', logoDataUrl: '' };
+            let delegates = []; // array of delegate objects
+            const delegateRows = document.getElementById('delegateRows');
+            const pdfTemplate = document.getElementById('pdfTemplate');
+
+            // Utilities
+            function clamp(n, min, max) { n = parseFloat(n); if (isNaN(n)) return 0; return Math.max(min, Math.min(max, n)); }
+            function uid() { return 'd' + Math.random().toString(36).slice(2, 9); }
+
+            // Apply setup
+            document.getElementById('applySetup').addEventListener('click', () => {
+                const nameInput = document.getElementById('conferenceName').value.trim();
+                const logoInput = document.getElementById('conferenceLogo');
+                conference.name = nameInput || 'Conference';
+                if (logoInput.files && logoInput.files[0]) {
+                    const file = logoInput.files[0];
+                    const reader = new FileReader();
+                    reader.onload = function (e) {
+                        conference.logoDataUrl = e.target.result;
+                        updateSetupPreview();
+                    };
+                    reader.readAsDataURL(file);
+                } else {
+                    // no logo chosen - clear preview
+                    conference.logoDataUrl = '';
+                    updateSetupPreview();
+                }
+                // enable download all if at least one delegate
+                document.getElementById('downloadAllBtn').disabled = delegates.length === 0;
+            });
+
+            function updateSetupPreview() {
+                const wrap = document.getElementById('currentSetup');
+                const nameEl = document.getElementById('currentConferenceName');
+                const logoEl = document.getElementById('currentLogoPreview');
+                nameEl.textContent = conference.name;
+                if (conference.logoDataUrl) {
+                    logoEl.src = conference.logoDataUrl;
+                    logoEl.style.display = 'block';
+                } else {
+                    logoEl.style.display = 'none';
+                }
+                wrap.style.display = 'flex';
+            }
+
+            // Add delegate
+            document.getElementById('addDelegateBtn').addEventListener('click', () => {
+                addDelegateRow();
+            });
+
+            // Reset all
+            document.getElementById('resetAll').addEventListener('click', () => {
+                if (!confirm('Reset everything? This will remove all delegates and conference info.')) return;
+                conference = { name: '', logoDataUrl: '' };
+                delegates = [];
+                document.getElementById('conferenceName').value = '';
+                document.getElementById('conferenceLogo').value = '';
+                document.getElementById('currentSetup').style.display = 'none';
+                renderDelegates();
+                document.getElementById('downloadAllBtn').disabled = true;
+                pdfTemplate.innerHTML = '';
+            });
+
+            // Download all PDFs (simple sequential download; not zipping because single-file requirement).
+            document.getElementById('downloadAllBtn').addEventListener('click', async () => {
+                if (delegates.length === 0) return alert('No delegates to download.');
+                // Confirm: will trigger multiple downloads
+                if (!confirm('This will start individual downloads for each delegate (one file per delegate). Proceed?')) return;
+                for (const d of delegates.slice()) {
+                    await generatePDFForDelegate(d); // wait for each to finish before continuing to avoid browser blocking
+                    // slight delay so rapid saves don't clash (keeps filenames consistent)
+                    await new Promise(r => setTimeout(r, 350));
+                }
+            });
+
+            // Create a new delegate object and render row
+            function addDelegateRow(pref = {}) {
+                const id = uid();
+                const d = {
+                    id,
+                    country: pref.country || '',
+                    gsl: pref.gsl ?? 0,
+                    mod_caucus: pref.mod_caucus ?? 0,
+                    poi: pref.poi ?? 0,
+                    poi_reply: pref.poi_reply ?? 0,
+                    doc: pref.doc ?? 0,
+                    lobbying: pref.lobbying ?? 0,
+                    decorum: pref.decorum ?? 0,
+                    remarks: pref.remarks || ''
+                };
+                delegates.push(d);
+                renderDelegates();
+                document.getElementById('downloadAllBtn').disabled = delegates.length === 0;
+            }
+
+            // Render delegate rows
+            function renderDelegates() {
+                delegateRows.innerHTML = '';
+                delegates.forEach((d, idx) => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+          <td>${idx + 1}</td>
+          <td><input class="form-control form-control-sm country-input" data-id="${d.id}" value="${escapeHtml(d.country)}" placeholder="Country name"></td>
+          <td><input type="number" min="0" max="20" step="1" class="form-control form-control-sm score-input" data-id="${d.id}" data-field="gsl" value="${d.gsl}"></td>
+          <td><input type="number" min="0" max="10" step="1" class="form-control form-control-sm score-input" data-id="${d.id}" data-field="mod_caucus" value="${d.mod_caucus}"></td>
+          <td><input type="number" min="0" max="5" step="1" class="form-control form-control-sm score-input" data-id="${d.id}" data-field="poi" value="${d.poi}"></td>
+          <td><input type="number" min="0" max="5" step="1" class="form-control form-control-sm score-input" data-id="${d.id}" data-field="poi_reply" value="${d.poi_reply}"></td>
+          <td><input type="number" min="0" max="10" step="1" class="form-control form-control-sm score-input" data-id="${d.id}" data-field="doc" value="${d.doc}"></td>
+          <td><input type="number" min="0" max="5" step="1" class="form-control form-control-sm score-input" data-id="${d.id}" data-field="lobbying" value="${d.lobbying}"></td>
+          <td><input type="number" min="0" max="5" step="1" class="form-control form-control-sm score-input" data-id="${d.id}" data-field="decorum" value="${d.decorum}"></td>
+          <td><div class="fw-bold text-end" id="total-${d.id}">${calculateTotal(d)}</div></td>
+          <td>
+            <div class="d-flex gap-1">
+              <button class="btn btn-sm btn-info btn-small open-remarks" data-id="${d.id}">Remarks</button>
+              <button class="btn btn-sm btn-primary btn-small pdf-btn" data-id="${d.id}">PDF</button>
+              <button class="btn btn-sm btn-outline-secondary btn-small duplicate-btn" data-id="${d.id}">Duplicate</button>
+              <button class="btn btn-sm btn-danger btn-small remove-btn" data-id="${d.id}">Remove</button>
+            </div>
+          </td>
+        `;
+                    delegateRows.appendChild(tr);
+
+                    // After row, add an inline hidden remarks row
+                    const remarksRow = document.createElement('tr');
+                    remarksRow.innerHTML = `
+          <td colspan="11" style="background:#fafbff;">
+            <div class="row g-2 align-items-center">
+              <div class="col-md-6">
+                <label class="form-label mb-1"><strong>Remarks for ${escapeHtml(d.country || 'this delegate')}</strong></label>
+                <textarea class="form-control form-control-sm remarks-input" data-id="${d.id}" rows="2" placeholder="Write short remarks here...">${escapeHtml(d.remarks)}</textarea>
+                <div class="small-note mt-1">Single textbox for all comments (included in PDF)</div>
+              </div>
+              <div class="col-md-6 text-end">
+                <div class="small-note mb-2">Quick adjust buttons</div>
+                <div class="d-flex gap-1 justify-content-end">
+                  <button class="btn btn-outline-success btn-sm apply-sample" data-id="${d.id}">Sample Scores</button>
+                  <button class="btn btn-outline-warning btn-sm clear-remarks" data-id="${d.id}">Clear Remarks</button>
+                </div>
+              </div>
+            </div>
+          </td>
+        `;
+                    delegateRows.appendChild(remarksRow);
+                });
+
+                // Attach listeners for inputs and buttons
+                document.querySelectorAll('.score-input').forEach(inp => {
+                    inp.addEventListener('input', (e) => {
+                        const id = e.target.dataset.id;
+                        const field = e.target.dataset.field;
+                        const value = clamp(e.target.value, parseFloat(e.target.min || 0), parseFloat(e.target.max || 9999));
+                        e.target.value = value;
+                        const d = delegates.find(x => x.id === id);
+                        if (!d) return;
+                        d[field] = Number(value);
+                        document.getElementById('total-' + id).textContent = calculateTotal(d);
+                    });
+                });
+
+                document.querySelectorAll('.country-input').forEach(inp => {
+                    inp.addEventListener('input', (e) => {
+                        const id = e.target.dataset.id;
+                        const d = delegates.find(x => x.id === id);
+                        if (!d) return;
+                        d.country = e.target.value;
+                        // update label on remarks area
+                        // find corresponding remarks heading
+                        // We re-render when necessary so minor mismatch is ok.
+                    });
+                });
+
+                document.querySelectorAll('.remarks-input').forEach(inp => {
+                    inp.addEventListener('input', (e) => {
+                        const id = e.target.dataset.id;
+                        const d = delegates.find(x => x.id === id);
+                        if (!d) return;
+                        d.remarks = e.target.value;
+                    });
+                });
+
+                document.querySelectorAll('.open-remarks').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const id = e.target.dataset.id;
+                        // Find the next sibling row (remarks row) and toggle display
+                        const row = e.target.closest('tr');
+                        const next = row.nextElementSibling;
+                        if (next) {
+                            const visible = next.style.display !== 'none';
+                            next.style.display = visible ? 'none' : '';
+                        }
+                    });
+                });
+
+                document.querySelectorAll('.pdf-btn').forEach(btn => {
+                    btn.addEventListener('click', async (e) => {
+                        const id = e.target.dataset.id;
+                        const d = delegates.find(x => x.id === id);
+                        if (!d) return alert('Delegate not found');
+                        await generatePDFForDelegate(d);
+                    });
+                });
+
+                document.querySelectorAll('.remove-btn').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const id = e.target.dataset.id;
+                        if (!confirm('Remove this delegate?')) return;
+                        delegates = delegates.filter(x => x.id !== id);
+                        renderDelegates();
+                        document.getElementById('downloadAllBtn').disabled = delegates.length === 0;
+                    });
+                });
+
+                document.querySelectorAll('.duplicate-btn').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const id = e.target.dataset.id;
+                        const original = delegates.find(x => x.id === id);
+                        if (!original) return;
+                        addDelegateRow({ ...original, country: original.country + ' (copy)' });
+                    });
+                });
+
+                document.querySelectorAll('.apply-sample').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const id = e.target.dataset.id;
+                        const d = delegates.find(x => x.id === id);
+                        if (!d) return;
+                        d.gsl = 16; d.mod_caucus = 8; d.poi = 3; d.poi_reply = 3; d.doc = 8; d.lobbying = 3; d.decorum = 4;
+                        renderDelegates();
+                    });
+                });
+
+                document.querySelectorAll('.clear-remarks').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const id = e.target.dataset.id;
+                        const d = delegates.find(x => x.id === id);
+                        if (!d) return;
+                        d.remarks = '';
+                        renderDelegates();
+                    });
+                });
+            }
+
+            function calculateTotal(d) {
+                const tot = (Number(d.gsl) || 0) + (Number(d.mod_caucus) || 0) + (Number(d.poi) || 0) + (Number(d.poi_reply) || 0) + (Number(d.doc) || 0) + (Number(d.lobbying) || 0) + (Number(d.decorum) || 0);
+                return tot.toFixed(0);
+            }
+
+            // Escape HTML for safety when injecting values into inputs
+            function escapeHtml(text) {
+                if (text === null || text === undefined) return '';
+                return String(text).replace(/[&<>"']/g, function (m) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m]; });
+            }
+
+            // Generate PDF for a single delegate object
+            // Generate PDF for a single delegate — perfectly fits A4 without cutting
+            async function generatePDFForDelegate(delegateObj) {
+                const nameSafe = (delegateObj.country || "delegate")
+                    .replace(/[^\w\-\s]/g, "")
+                    .replace(/\s+/g, "_")
+                    .slice(0, 120);
+                const filename = `${nameSafe || "delegate"}_grading.pdf`;
+
+                pdfTemplate.innerHTML = "";
+                const wrapper = document.createElement("div");
+                wrapper.className = "pdf-card";
+                wrapper.style.width = "800px"; // Render at large width for detail
+                wrapper.style.padding = "40px";
+                wrapper.style.fontSize = "14px";
+                wrapper.style.lineHeight = "1.4";
+                wrapper.style.background = "#fff";
+                wrapper.style.color = "#000";
+
+                // --- Header ---
+                const header = document.createElement("div");
+                header.style.display = "flex";
+                header.style.alignItems = "center";
+                header.style.gap = "16px";
+                header.innerHTML = `
+    <img src="${conference.logoDataUrl || ""}" alt="logo"
+         style="width:80px;height:80px;object-fit:contain;border-radius:8px;border:1px solid #ddd;background:#fff;">
+    <div>
+      <div style="font-weight:700;font-size:22px;">${escapeHtml(conference.name || "Conference")}</div>
+      <div style="font-size:13px;color:#555;">Delegate grading — Generated on ${new Date().toLocaleString()}</div>
+    </div>`;
+                wrapper.appendChild(header);
+
+                // --- Info ---
+                wrapper.innerHTML += `
+    <p style="margin-top:16px;font-size:15px;">
+      <strong>Country:</strong> ${escapeHtml(delegateObj.country || "")}<br>
+      <strong>Total Score:</strong> ${calculateTotal(delegateObj)}
+    </p>`;
+
+                // --- Table ---
+                const tbl = document.createElement("table");
+                tbl.style.width = "100%";
+                tbl.style.borderCollapse = "collapse";
+                tbl.style.marginTop = "10px";
+                tbl.innerHTML = `
+    <thead>
+      <tr style="background:#f2f4f7;">
+        <th style="border:1px solid #ccc;padding:8px;text-align:left;">Criterion</th>
+        <th style="border:1px solid #ccc;padding:8px;text-align:right;">Score</th>
+        <th style="border:1px solid #ccc;padding:8px;">Scale</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td style="border:1px solid #ccc;padding:8px;">GSL</td><td style="border:1px solid #ccc;padding:8px;text-align:right;">${delegateObj.gsl}</td><td style="border:1px solid #ccc;padding:8px;">0–20</td></tr>
+      <tr><td style="border:1px solid #ccc;padding:8px;">Moderated Caucus</td><td style="border:1px solid #ccc;padding:8px;text-align:right;">${delegateObj.mod_caucus}</td><td style="border:1px solid #ccc;padding:8px;">0–10</td></tr>
+      <tr><td style="border:1px solid #ccc;padding:8px;">POI</td><td style="border:1px solid #ccc;padding:8px;text-align:right;">${delegateObj.poi}</td><td style="border:1px solid #ccc;padding:8px;">0–5</td></tr>
+      <tr><td style="border:1px solid #ccc;padding:8px;">POI Reply</td><td style="border:1px solid #ccc;padding:8px;text-align:right;">${delegateObj.poi_reply}</td><td style="border:1px solid #ccc;padding:8px;">0–5</td></tr>
+      <tr><td style="border:1px solid #ccc;padding:8px;">Documentation</td><td style="border:1px solid #ccc;padding:8px;text-align:right;">${delegateObj.doc}</td><td style="border:1px solid #ccc;padding:8px;">0–10</td></tr>
+      <tr><td style="border:1px solid #ccc;padding:8px;">Lobbying</td><td style="border:1px solid #ccc;padding:8px;text-align:right;">${delegateObj.lobbying}</td><td style="border:1px solid #ccc;padding:8px;">0–5</td></tr>
+      <tr><td style="border:1px solid #ccc;padding:8px;">Decorum</td><td style="border:1px solid #ccc;padding:8px;text-align:right;">${delegateObj.decorum}</td><td style="border:1px solid #ccc;padding:8px;">0–5</td></tr>
+    </tbody>`;
+                wrapper.appendChild(tbl);
+
+                // --- Remarks ---
+                const remarks = document.createElement("div");
+                remarks.style.marginTop = "16px";
+                remarks.style.border = "1px dashed #ccc";
+                remarks.style.padding = "10px";
+                remarks.style.borderRadius = "6px";
+                remarks.innerHTML = `
+    <strong>Remarks:</strong><br>
+    <div style="margin-top:4px;">${delegateObj.remarks
+                        ? escapeHtml(delegateObj.remarks).replace(/\n/g, "<br>")
+                        : "<span style='color:#888;'>No remarks provided.</span>"
+                    }</div>`;
+                wrapper.appendChild(remarks);
+
+                pdfTemplate.appendChild(wrapper);
+
+                // --- Convert to canvas ---
+                const canvas = await html2canvas(wrapper, {
+                    scale: 2, // higher for crispness
+                    useCORS: true,
+                    backgroundColor: "#fff",
+                });
+
+                const imgData = canvas.toDataURL("image/png");
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+
+                const pageWidth = pdf.internal.pageSize.getWidth();
+                const pageHeight = pdf.internal.pageSize.getHeight();
+
+                const imgWidth = pageWidth;
+                const imgHeight = (canvas.height * imgWidth) / canvas.width;
+
+                // If taller than page, scale down to fit fully
+                const scaleFactor = imgHeight > pageHeight ? pageHeight / imgHeight : 1;
+                const finalWidth = imgWidth * scaleFactor;
+                const finalHeight = imgHeight * scaleFactor;
+
+                const offsetX = (pageWidth - finalWidth) / 2;
+                const offsetY = (pageHeight - finalHeight) / 2;
+
+                pdf.addImage(imgData, "PNG", offsetX, offsetY, finalWidth, finalHeight);
+                pdf.save(filename);
+            }
+
+
+            // Start with one empty row for convenience
+            addDelegateRow();
+
+            // Expose adding via double-click on table header (optional small UX)
+            document.getElementById('gradingTable').addEventListener('dblclick', () => addDelegateRow());
+
+            // On initial load: allow dropping an example CSV? (not required)
+            // Final note: we keep everything in-memory; you can duplicate, sample, and export.
+
+        })();
+    </script>
+
+</body>
+
+</html>
